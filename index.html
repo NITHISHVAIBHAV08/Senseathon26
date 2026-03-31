@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VHM-32 · Vehicle Health Monitor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=IBM+Plex+Mono:wght@300;400;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.3.4/mqtt.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<style>
+:root {
+  --bg:        #03070a;
+  --surface:   #080f14;
+  --card:      #0c1a22;
+  --border:    #0f2535;
+  --border2:   #1a3545;
+  --text:      #aac8d8;
+  --muted:     #3a5f72;
+  --accent:    #0df2c8;
+  --accent2:   #0a9e83;
+  --blue:      #0aa8ff;
+  --yellow:    #f0c040;
+  --red:       #ff4455;
+  --green:     #00e88a;
+  --mono:      'IBM Plex Mono', monospace;
+  --display:   'Orbitron', sans-serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  min-height: 100vh;
+  overflow-x: hidden;
+  position: relative;
+}
+
+/* ── Animated background grid ─────────────────────── */
+body::before {
+  content: '';
+  position: fixed; inset: 0;
+  background-image:
+    linear-gradient(rgba(0,242,200,.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0,242,200,.03) 1px, transparent 1px);
+  background-size: 40px 40px;
+  pointer-events: none;
+  z-index: 0;
+}
+
+body::after {
+  content: '';
+  position: fixed; inset: 0;
+  background: radial-gradient(ellipse 80% 60% at 50% 0%, rgba(0,168,255,.06) 0%, transparent 60%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ── All content above bg ─────────────────────────── */
+header, .config-panel, .banner-wrap, .dashboard, footer { position: relative; z-index: 1; }
+
+/* ════════════════════════════════════════════════════
+   HEADER
+════════════════════════════════════════════════════ */
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 32px;
+  height: 64px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(3,7,10,.85);
+  backdrop-filter: blur(12px);
+  position: sticky;
+  top: 0;
+  z-index: 100;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.brand-icon {
+  width: 36px; height: 36px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  color: var(--accent);
+  box-shadow: 0 0 16px rgba(0,242,200,.2), inset 0 0 16px rgba(0,242,200,.04);
+  animation: iconGlow 3s ease-in-out infinite;
+}
+
+@keyframes iconGlow {
+  0%,100% { box-shadow: 0 0 16px rgba(0,242,200,.2), inset 0 0 16px rgba(0,242,200,.04); }
+  50%      { box-shadow: 0 0 28px rgba(0,242,200,.4), inset 0 0 16px rgba(0,242,200,.08); }
+}
+
+.brand-name {
+  font-family: var(--display);
+  font-size: 1.1rem;
+  font-weight: 700;
+  letter-spacing: 4px;
+  color: var(--accent);
+}
+
+.brand-sub {
+  font-size: .6rem;
+  color: var(--muted);
+  letter-spacing: 3px;
+  margin-top: 2px;
+}
+
+.header-meta {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  font-size: .72rem;
+  color: var(--muted);
+}
+
+.conn-pill {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 14px;
+  border: 1px solid var(--border2);
+  border-radius: 20px;
+  font-size: .7rem;
+  letter-spacing: 1px;
+  transition: all .4s;
+}
+
+.conn-pill.online  { border-color: var(--green); color: var(--green); }
+.conn-pill.offline { border-color: var(--muted); color: var(--muted); }
+.conn-pill.error   { border-color: var(--red);   color: var(--red); }
+
+.pill-dot {
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.conn-pill.online .pill-dot { animation: blink 1.6s infinite; }
+
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:.3} }
+
+#clock {
+  font-family: var(--display);
+  font-size: .8rem;
+  color: var(--muted);
+  letter-spacing: 2px;
+}
+
+/* ════════════════════════════════════════════════════
+   CONFIG PANEL
+════════════════════════════════════════════════════ */
+.config-panel {
+  background: rgba(8,15,20,.9);
+  border-bottom: 1px solid var(--border);
+  padding: 14px 32px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.cfg-label {
+  font-size: .65rem;
+  letter-spacing: 2px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.cfg-input {
+  background: var(--surface);
+  border: 1px solid var(--border2);
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: .8rem;
+  padding: 7px 12px;
+  border-radius: 4px;
+  outline: none;
+  transition: border-color .2s;
+  min-width: 240px;
+}
+
+.cfg-input:focus { border-color: var(--accent); }
+.cfg-input::placeholder { color: var(--muted); }
+
+.cfg-sep {
+  width: 1px; height: 28px;
+  background: var(--border);
+}
+
+.btn {
+  font-family: var(--display);
+  font-size: .65rem;
+  font-weight: 700;
+  letter-spacing: 2px;
+  padding: 8px 20px;
+  border-radius: 4px;
+  cursor: pointer;
+  border: 1px solid;
+  transition: all .2s;
+}
+
+.btn-connect {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: transparent;
+}
+
+.btn-connect:hover {
+  background: rgba(0,242,200,.1);
+  box-shadow: 0 0 16px rgba(0,242,200,.2);
+}
+
+.btn-demo {
+  border-color: var(--muted);
+  color: var(--muted);
+  background: transparent;
+}
+
+.btn-demo:hover {
+  border-color: var(--yellow);
+  color: var(--yellow);
+}
+
+/* ════════════════════════════════════════════════════
+   STATUS BANNER
+════════════════════════════════════════════════════ */
+.banner-wrap {
+  padding: 16px 32px 0;
+}
+
+#statusBanner {
+  padding: 13px 20px;
+  border-radius: 6px;
+  border: 1px solid var(--border2);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--display);
+  font-size: .75rem;
+  font-weight: 700;
+  letter-spacing: 3px;
+  transition: all .4s;
+}
+
+#statusBanner.NORMAL { border-color: var(--green); background: rgba(0,232,138,.05); color: var(--green); }
+#statusBanner.ALERT  { border-color: var(--red);   background: rgba(255,68,85,.08); color: var(--red); animation: alertPulse .9s infinite; }
+#statusBanner.WAIT   { border-color: var(--muted); background: transparent;         color: var(--muted); }
+
+@keyframes alertPulse {
+  0%,100% { background: rgba(255,68,85,.08); }
+  50%      { background: rgba(255,68,85,.18); }
+}
+
+.banner-icon { font-size: 1rem; }
+
+/* ════════════════════════════════════════════════════
+   DASHBOARD GRID
+════════════════════════════════════════════════════ */
+.dashboard {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 18px;
+  padding: 20px 32px;
+}
+
+/* ── Metric Card ───────────────────────────────────── */
+.metric-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 20px 22px 16px;
+  position: relative;
+  overflow: hidden;
+  transition: border-color .4s, box-shadow .4s;
+}
+
+.metric-card::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--c-accent, var(--accent)), transparent);
+  opacity: .8;
+}
+
+.metric-card::after {
+  content: '';
+  position: absolute;
+  bottom: 0; right: 0;
+  width: 100px; height: 100px;
+  background: radial-gradient(circle, rgba(0,242,200,.04) 0%, transparent 70%);
+  pointer-events: none;
+}
+
+.metric-card.warn  {
+  --c-accent: var(--yellow);
+  border-color: rgba(240,192,64,.25);
+  box-shadow: 0 0 20px rgba(240,192,64,.05);
+}
+
+.metric-card.alert {
+  --c-accent: var(--red);
+  border-color: rgba(255,68,85,.35);
+  box-shadow: 0 0 24px rgba(255,68,85,.1);
+}
+
+.card-eyebrow {
+  font-size: .6rem;
+  letter-spacing: 3px;
+  color: var(--muted);
+  text-transform: uppercase;
+  margin-bottom: 10px;
+}
+
+.card-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.card-value {
+  font-family: var(--display);
+  font-size: 2.8rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--accent);
+  transition: color .3s;
+  white-space: nowrap;
+}
+
+.metric-card.warn  .card-value { color: var(--yellow); }
+.metric-card.alert .card-value { color: var(--red); }
+
+.card-unit {
+  font-size: .9rem;
+  color: var(--muted);
+  margin-bottom: 4px;
+  margin-left: 2px;
+}
+
+/* Arc gauge */
+.arc-wrap { width: 72px; height: 72px; flex-shrink: 0; position: relative; }
+
+.arc-svg { width: 72px; height: 72px; }
+
+.arc-track {
+  fill: none;
+  stroke: var(--border2);
+  stroke-width: 6;
+  stroke-linecap: round;
+}
+
+.arc-fill {
+  fill: none;
+  stroke: var(--c-accent, var(--accent));
+  stroke-width: 6;
+  stroke-linecap: round;
+  transform-origin: 36px 36px;
+  transform: rotate(-225deg);
+  transition: stroke-dashoffset .7s cubic-bezier(.34,1.3,.64,1), stroke .3s;
+  /* circumference of r=28: 175.9, arc = 270° = 75% → 131.9 */
+  stroke-dasharray: 131.9;
+  stroke-dashoffset: 131.9;
+}
+
+.arc-pct {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-family: var(--display);
+  font-size: .6rem;
+  color: var(--muted);
+}
+
+.card-bar-wrap {
+  margin-top: 14px;
+  height: 2px;
+  background: var(--border);
+  border-radius: 1px;
+  overflow: hidden;
+}
+
+.card-bar {
+  height: 100%;
+  background: var(--c-accent, var(--accent));
+  border-radius: 1px;
+  width: 0%;
+  transition: width .7s cubic-bezier(.34,1.3,.64,1);
+  box-shadow: 0 0 6px var(--c-accent, var(--accent));
+}
+
+.card-foot {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-size: .6rem;
+  color: var(--muted);
+}
+
+/* ── Chart Card ─────────────────────────────────────── */
+.chart-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 18px 20px;
+}
+
+.chart-eyebrow {
+  font-size: .6rem;
+  letter-spacing: 3px;
+  color: var(--muted);
+  text-transform: uppercase;
+  margin-bottom: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.chart-latest {
+  font-family: var(--display);
+  font-size: .75rem;
+  color: var(--accent);
+}
+
+.chart-wrap { height: 140px; position: relative; }
+
+/* ── Log Card ───────────────────────────────────────── */
+.log-card {
+  grid-column: 1 / -1;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px 20px;
+}
+
+.log-eyebrow {
+  font-size: .6rem;
+  letter-spacing: 3px;
+  color: var(--muted);
+  text-transform: uppercase;
+  margin-bottom: 12px;
+  display: flex;
+  justify-content: space-between;
+}
+
+#logBody {
+  height: 110px;
+  overflow-y: auto;
+  font-size: .68rem;
+  line-height: 1.9;
+  color: var(--muted);
+}
+
+#logBody::-webkit-scrollbar      { width: 3px; }
+#logBody::-webkit-scrollbar-track{ background: transparent; }
+#logBody::-webkit-scrollbar-thumb{ background: var(--border2); }
+
+.log-entry { display: flex; gap: 12px; }
+.log-time  { color: var(--border2); flex-shrink: 0; }
+.log-data  { color: var(--muted); }
+.log-entry.is-alert .log-data { color: rgba(255,68,85,.8); }
+
+/* ── Humidity tile (small) ──────────────────────────── */
+.mini-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mini-label { font-size: .6rem; letter-spacing: 3px; color: var(--muted); text-transform: uppercase; }
+.mini-val   {
+  font-family: var(--display);
+  font-size: 1.8rem;
+  font-weight: 700;
+  color: var(--blue);
+}
+.mini-unit  { font-size: .75rem; color: var(--muted); }
+
+/* ── Sample stats strip ─────────────────────────────── */
+.stats-strip {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.stat-cell {
+  flex: 1;
+  background: var(--card);
+  padding: 10px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stat-cell-label { font-size: .55rem; letter-spacing: 2px; color: var(--muted); text-transform: uppercase; }
+.stat-cell-val   { font-family: var(--display); font-size: .9rem; color: var(--text); }
+
+/* ── Footer ─────────────────────────────────────────── */
+footer {
+  text-align: center;
+  padding: 16px;
+  font-size: .6rem;
+  letter-spacing: 2px;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+}
+
+/* ── Responsive ─────────────────────────────────────── */
+@media (max-width: 920px) {
+  .dashboard { grid-template-columns: 1fr 1fr; padding: 14px 16px; }
+  header, .config-panel, .banner-wrap { padding-left: 16px; padding-right: 16px; }
+}
+
+@media (max-width: 560px) {
+  .dashboard { grid-template-columns: 1fr; }
+  .card-value { font-size: 2.2rem; }
+  .header-meta { gap: 10px; }
+  #clock { display: none; }
+}
+</style>
+</head>
+<body>
+
+<!-- ══ HEADER ══════════════════════════════════════ -->
+<header>
+  <div class="brand">
+    <div class="brand-icon">🚗</div>
+    <div>
+      <div class="brand-name">VHM-32</div>
+      <div class="brand-sub">VEHICLE HEALTH MONITOR</div>
+    </div>
+  </div>
+  <div class="header-meta">
+    <div id="connPill" class="conn-pill offline">
+      <div class="pill-dot"></div>
+      <span id="connLabel">OFFLINE</span>
+    </div>
+    <div id="clock">00:00:00</div>
+  </div>
+</header>
+
+<!-- ══ CONFIG PANEL ════════════════════════════════ -->
+<div class="config-panel">
+  <span class="cfg-label">HIVEMQ HOST</span>
+  <input id="cfgHost"  class="cfg-input" type="text"
+         placeholder="xxxx.s1.eu.hivemq.cloud" style="min-width:260px">
+
+  <span class="cfg-label">USER</span>
+  <input id="cfgUser"  class="cfg-input" type="text"     placeholder="mqtt-user" style="min-width:110px">
+
+  <span class="cfg-label">PASS</span>
+  <input id="cfgPass"  class="cfg-input" type="password" placeholder="••••••••" style="min-width:110px">
+
+  <div class="cfg-sep"></div>
+  <button class="btn btn-connect" onclick="connectMQTT()">▶ CONNECT</button>
+  <button class="btn btn-demo"    onclick="startDemo()">⚡ DEMO MODE</button>
+</div>
+
+<!-- ══ STATUS BANNER ═══════════════════════════════ -->
+<div class="banner-wrap">
+  <div id="statusBanner" class="WAIT">
+    <span class="banner-icon">◎</span>
+    <span id="statusText">AWAITING MQTT CONNECTION — ENTER CREDENTIALS ABOVE</span>
+  </div>
+</div>
+
+<!-- ══ DASHBOARD ═══════════════════════════════════ -->
+<div class="dashboard">
+
+  <!-- Stats strip -->
+  <div class="stats-strip">
+    <div class="stat-cell"><div class="stat-cell-label">Samples</div><div class="stat-cell-val" id="statSamples">0</div></div>
+    <div class="stat-cell"><div class="stat-cell-label">Uptime</div><div class="stat-cell-val" id="statUptime">--</div></div>
+    <div class="stat-cell"><div class="stat-cell-label">Alerts Fired</div><div class="stat-cell-val" id="statAlerts">0</div></div>
+    <div class="stat-cell"><div class="stat-cell-label">Last Seen</div><div class="stat-cell-val" id="statLast">--</div></div>
+    <div class="stat-cell"><div class="stat-cell-label">Topic</div><div class="stat-cell-val" id="statTopic">vehicle/sensors</div></div>
+  </div>
+
+  <!-- Temperature -->
+  <div class="metric-card" id="card-temp">
+    <div class="card-eyebrow">Temperature</div>
+    <div class="card-row">
+      <div>
+        <div class="card-value" id="val-temp">--<span class="card-unit">°C</span></div>
+      </div>
+      <div class="arc-wrap">
+        <svg class="arc-svg" viewBox="0 0 72 72">
+          <!-- 270° arc: startAngle=-225°, using stroke-dasharray trick -->
+          <circle class="arc-track" cx="36" cy="36" r="28"
+                  stroke-dasharray="131.9 43.98"
+                  transform="rotate(-225 36 36)"/>
+          <circle class="arc-fill" id="arc-temp" cx="36" cy="36" r="28"/>
+        </svg>
+        <div class="arc-pct" id="arc-temp-pct">--%</div>
+      </div>
+    </div>
+    <div class="card-bar-wrap"><div class="card-bar" id="bar-temp"></div></div>
+    <div class="card-foot">
+      <span>0°C</span><span>threshold 65°C</span><span>100°C</span>
+    </div>
+  </div>
+
+  <!-- Battery Voltage -->
+  <div class="metric-card" id="card-volt">
+    <div class="card-eyebrow">Battery Voltage</div>
+    <div class="card-row">
+      <div>
+        <div class="card-value" id="val-volt">--<span class="card-unit">V</span></div>
+      </div>
+      <div class="arc-wrap">
+        <svg class="arc-svg" viewBox="0 0 72 72">
+          <circle class="arc-track" cx="36" cy="36" r="28"
+                  stroke-dasharray="131.9 43.98"
+                  transform="rotate(-225 36 36)"/>
+          <circle class="arc-fill" id="arc-volt" cx="36" cy="36" r="28"/>
+        </svg>
+        <div class="arc-pct" id="arc-volt-pct">--%</div>
+      </div>
+    </div>
+    <div class="card-bar-wrap"><div class="card-bar" id="bar-volt"></div></div>
+    <div class="card-foot">
+      <span>9V</span><span>range 11.5–14.8V</span><span>16V</span>
+    </div>
+  </div>
+
+  <!-- Vibration -->
+  <div class="metric-card" id="card-vib">
+    <div class="card-eyebrow">Vibration</div>
+    <div class="card-row">
+      <div>
+        <div class="card-value" id="val-vib">--<span class="card-unit">%</span></div>
+      </div>
+      <div class="arc-wrap">
+        <svg class="arc-svg" viewBox="0 0 72 72">
+          <circle class="arc-track" cx="36" cy="36" r="28"
+                  stroke-dasharray="131.9 43.98"
+                  transform="rotate(-225 36 36)"/>
+          <circle class="arc-fill" id="arc-vib" cx="36" cy="36" r="28"/>
+        </svg>
+        <div class="arc-pct" id="arc-vib-pct">--%</div>
+      </div>
+    </div>
+    <div class="card-bar-wrap"><div class="card-bar" id="bar-vib"></div></div>
+    <div class="card-foot">
+      <span>0%</span><span>threshold 70%</span><span>100%</span>
+    </div>
+  </div>
+
+  <!-- Temperature Chart -->
+  <div class="chart-card">
+    <div class="chart-eyebrow">
+      <span>Temperature History</span>
+      <span class="chart-latest" id="latest-temp">-- °C</span>
+    </div>
+    <div class="chart-wrap"><canvas id="chartTemp"></canvas></div>
+  </div>
+
+  <!-- Voltage Chart -->
+  <div class="chart-card">
+    <div class="chart-eyebrow">
+      <span>Battery Voltage History</span>
+      <span class="chart-latest" id="latest-volt">-- V</span>
+    </div>
+    <div class="chart-wrap"><canvas id="chartVolt"></canvas></div>
+  </div>
+
+  <!-- Vibration Chart -->
+  <div class="chart-card">
+    <div class="chart-eyebrow">
+      <span>Vibration History</span>
+      <span class="chart-latest" id="latest-vib">-- %</span>
+    </div>
+    <div class="chart-wrap"><canvas id="chartVib"></canvas></div>
+  </div>
+
+  <!-- Humidity mini + Live Log -->
+  <div class="mini-card">
+    <div class="mini-label">Humidity</div>
+    <div><span class="mini-val" id="val-hum">--</span><span class="mini-unit"> %</span></div>
+    <div style="font-size:.6rem;color:var(--muted);margin-top:4px">threshold: 90%</div>
+  </div>
+
+  <div class="log-card" style="grid-column: span 2;">
+    <div class="log-eyebrow">
+      <span>Live MQTT Log</span>
+      <span id="logCount" style="color:var(--border2)">0 messages</span>
+    </div>
+    <div id="logBody"></div>
+  </div>
+
+</div>
+
+<footer>VHM-32 · ESP32 VEHICLE HEALTH MONITOR · SENSE-A-THON · VIT &nbsp;|&nbsp; MQTT BROKER: HIVEMQ CLOUD FREE TIER</footer>
+
+<script>
+/* ════════════════════════════════════════════════════
+   CHART SETUP
+════════════════════════════════════════════════════ */
+const MAX_PTS = 50;
+
+function makeChart(id, color, yMin, yMax) {
+  return new Chart(document.getElementById(id).getContext('2d'), {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [{
+        data: [],
+        borderColor: color,
+        backgroundColor: color + '12',
+        borderWidth: 1.5,
+        pointRadius: 0,
+        tension: 0.45,
+        fill: true,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: { duration: 300 },
+      scales: {
+        x: { display: false },
+        y: {
+          min: yMin, max: yMax,
+          grid: { color: 'rgba(15,37,53,.8)', lineWidth: 1 },
+          ticks: {
+            color: '#3a5f72',
+            font: { family: "'IBM Plex Mono'", size: 10 },
+            maxTicksLimit: 4,
+          }
+        }
+      },
+      plugins: { legend: { display: false }, tooltip: { enabled: false } }
+    }
+  });
+}
+
+const charts = {
+  temp: makeChart('chartTemp', '#0df2c8', 0,  100),
+  volt: makeChart('chartVolt', '#0aa8ff', 9,  16),
+  vib:  makeChart('chartVib',  '#f0c040', 0,  100),
+};
+
+function pushChart(key, label, val) {
+  const c = charts[key];
+  c.data.labels.push(label);
+  c.data.datasets[0].data.push(val);
+  if (c.data.labels.length > MAX_PTS) {
+    c.data.labels.shift();
+    c.data.datasets[0].data.shift();
+  }
+  c.update('none');
+}
+
+/* ════════════════════════════════════════════════════
+   ARC GAUGE
+════════════════════════════════════════════════════ */
+function setArc(id, fraction) {
+  const total = 131.9;
+  const f = Math.min(Math.max(fraction, 0), 1);
+  document.getElementById(id).style.strokeDashoffset = total * (1 - f);
+  document.getElementById(id + '-pct').textContent = Math.round(f * 100) + '%';
+}
+
+function setBar(id, fraction) {
+  document.getElementById(id).style.width = Math.min(Math.max(fraction,0),1)*100 + '%';
+}
+
+function setCardState(id, state) {
+  const c = document.getElementById(id);
+  c.classList.remove('warn','alert');
+  if (state) c.classList.add(state);
+}
+
+/* ════════════════════════════════════════════════════
+   STATS
+════════════════════════════════════════════════════ */
+let totalSamples = 0;
+let totalAlerts  = 0;
+let logCount     = 0;
+let firstTime    = null;
+
+/* ════════════════════════════════════════════════════
+   DATA HANDLER  — called for both live MQTT & demo
+════════════════════════════════════════════════════ */
+function handleData(d) {
+  totalSamples++;
+  if (!firstTime) firstTime = Date.now();
+
+  const timeLabel = (d.t || totalSamples) + 's';
+  const nowStr    = new Date().toLocaleTimeString();
+
+  // Values
+  const temp = parseFloat(d.temp) || 0;
+  const hum  = parseFloat(d.hum)  || 0;
+  const volt = parseFloat(d.volt) || 0;
+  const vib  = parseInt(d.vib)    || 0;
+  const status = (d.status || 'NORMAL').trim();
+  const alerts = (d.alerts || 'none').trim();
+
+  // ── Cards ──────────────────────────────────────────
+  document.getElementById('val-temp').innerHTML = temp.toFixed(1) + '<span class="card-unit">°C</span>';
+  document.getElementById('val-volt').innerHTML = volt.toFixed(2) + '<span class="card-unit">V</span>';
+  document.getElementById('val-vib').innerHTML  = vib + '<span class="card-unit">%</span>';
+  document.getElementById('val-hum').textContent = hum.toFixed(1);
+
+  // Card states
+  setCardState('card-temp', temp > 65 ? 'alert' : temp > 55 ? 'warn' : '');
+  setCardState('card-volt', (volt < 11.5 || volt > 14.8) ? 'alert' : volt < 12 ? 'warn' : '');
+  setCardState('card-vib',  vib > 70 ? 'alert' : vib > 55 ? 'warn' : '');
+
+  // ── Gauges ─────────────────────────────────────────
+  setArc('arc-temp', temp / 100);
+  setArc('arc-volt', (volt - 9) / 7);
+  setArc('arc-vib',  vib / 100);
+  setBar('bar-temp', temp / 100);
+  setBar('bar-volt', (volt - 9) / 7);
+  setBar('bar-vib',  vib / 100);
+
+  // ── Charts ─────────────────────────────────────────
+  pushChart('temp', timeLabel, temp);
+  pushChart('volt', timeLabel, volt);
+  pushChart('vib',  timeLabel, vib);
+
+  document.getElementById('latest-temp').textContent = temp.toFixed(1) + ' °C';
+  document.getElementById('latest-volt').textContent = volt.toFixed(2) + ' V';
+  document.getElementById('latest-vib').textContent  = vib + ' %';
+
+  // ── Status banner ───────────────────────────────────
+  const banner = document.getElementById('statusBanner');
+  if (status === 'ALERT') {
+    banner.className = 'ALERT';
+    document.getElementById('statusText').textContent = '⚠  ALERT: ' + alerts.replace(/,/g,' · ');
+    totalAlerts++;
+  } else {
+    banner.className = 'NORMAL';
+    document.getElementById('statusText').textContent = '✔  ALL SYSTEMS NOMINAL';
+  }
+
+  // ── Stats strip ─────────────────────────────────────
+  document.getElementById('statSamples').textContent = totalSamples;
+  document.getElementById('statAlerts').textContent  = totalAlerts;
+  document.getElementById('statLast').textContent    = nowStr;
+  if (firstTime) {
+    const sec = Math.floor((Date.now() - firstTime) / 1000);
+    const m = Math.floor(sec/60), s = sec%60;
+    document.getElementById('statUptime').textContent = m + 'm ' + s + 's';
+  }
+
+  // ── Log ─────────────────────────────────────────────
+  logCount++;
+  document.getElementById('logCount').textContent = logCount + ' messages';
+  const logBody = document.getElementById('logBody');
+  const row = document.createElement('div');
+  row.className = 'log-entry' + (status === 'ALERT' ? ' is-alert' : '');
+  row.innerHTML = `<span class="log-time">${nowStr}</span>
+    <span class="log-data">T:${temp.toFixed(1)}°C  H:${hum.toFixed(0)}%  V:${volt.toFixed(2)}V  Vib:${vib}%  [${status}]${alerts !== 'none' ? '  ⚠ '+alerts : ''}</span>`;
+  logBody.prepend(row);
+  while (logBody.children.length > 120) logBody.removeChild(logBody.lastChild);
+}
+
+/* ════════════════════════════════════════════════════
+   MQTT CONNECTION
+════════════════════════════════════════════════════ */
+let mqttClient = null;
+
+function connectMQTT() {
+  const host = document.getElementById('cfgHost').value.trim();
+  const user = document.getElementById('cfgUser').value.trim();
+  const pass = document.getElementById('cfgPass').value.trim();
+
+  if (!host) { alert('Enter HiveMQ host'); return; }
+
+  if (mqttClient) { mqttClient.end(true); mqttClient = null; }
+
+  // HiveMQ free tier: secure WebSocket on port 8884
+  const url = `wss://${host}:8884/mqtt`;
+
+  setConnState('connecting', 'CONNECTING...');
+
+  mqttClient = mqtt.connect(url, {
+    username:    user,
+    password:    pass,
+    clientId:    'dashboard_' + Math.random().toString(16).slice(2,8),
+    clean:       true,
+    reconnectPeriod: 5000,
+    connectTimeout: 10000,
+  });
+
+  mqttClient.on('connect', () => {
+    setConnState('online', 'LIVE · ' + host.split('.')[0].toUpperCase());
+    mqttClient.subscribe('vehicle/sensors', { qos: 0 });
+    mqttClient.subscribe('vehicle/status',  { qos: 0 });
+    document.getElementById('statTopic').textContent = 'vehicle/sensors';
+  });
+
+  mqttClient.on('message', (topic, message) => {
+    if (topic === 'vehicle/sensors') {
+      try {
+        const d = JSON.parse(message.toString());
+        handleData(d);
+      } catch(e) {
+        console.warn('JSON parse error:', e);
+      }
+    }
+  });
+
+  mqttClient.on('error',   (e) => setConnState('error',   'ERROR: ' + (e.message||e)));
+  mqttClient.on('offline', ()  => setConnState('offline',  'OFFLINE'));
+  mqttClient.on('close',   ()  => setConnState('offline',  'DISCONNECTED'));
+}
+
+function setConnState(state, label) {
+  const pill = document.getElementById('connPill');
+  pill.className = 'conn-pill ' + (state === 'online' ? 'online' : state === 'error' ? 'error' : 'offline');
+  document.getElementById('connLabel').textContent = label;
+}
+
+/* ════════════════════════════════════════════════════
+   DEMO MODE — simulated data when no ESP32 connected
+════════════════════════════════════════════════════ */
+let demoInterval = null;
+let demoT = 0;
+
+function startDemo() {
+  if (demoInterval) { clearInterval(demoInterval); }
+  setConnState('online', 'DEMO MODE');
+  document.getElementById('statusBanner').className = 'NORMAL';
+  document.getElementById('statusText').textContent = '✔  DEMO — simulated sensor data';
+
+  demoInterval = setInterval(() => {
+    demoT += 2;
+    const temp = 42 + Math.sin(demoT / 30) * 18 + (Math.random() - 0.5) * 3;
+    const hum  = 55 + Math.sin(demoT / 20) * 20 + (Math.random() - 0.5) * 4;
+    const volt = 12.4 + Math.sin(demoT / 50) * 1.8 + (Math.random() - 0.5) * 0.3;
+    const vib  = 30  + Math.sin(demoT / 10) * 35 + (Math.random() - 0.5) * 10;
+
+    const alerts = [];
+    if (temp > 65)              alerts.push('OVERHEAT');
+    if (hum > 90)               alerts.push('HIGH_HUMIDITY');
+    if (volt < 11.5)            alerts.push('LOW_BATTERY');
+    if (volt > 14.8)            alerts.push('OVERCHARGE');
+    if (vib > 70)               alerts.push('HIGH_VIBRATION');
+
+    handleData({
+      s: Math.floor(demoT/2),
+      t: demoT,
+      temp: temp.toFixed(1),
+      hum:  hum.toFixed(1),
+      volt: volt.toFixed(2),
+      vib:  Math.round(Math.max(0, Math.min(100, vib))),
+      status: alerts.length ? 'ALERT' : 'NORMAL',
+      alerts: alerts.join(',') || 'none',
+    });
+  }, 2000);
+}
+
+/* ════════════════════════════════════════════════════
+   CLOCK
+════════════════════════════════════════════════════ */
+setInterval(() => {
+  document.getElementById('clock').textContent =
+    new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+}, 1000);
+</script>
+</body>
+</html>
